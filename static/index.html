@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MedDRA Code Assistant</title>
+    <style>
+        body { font-family: sans-serif; line-height: 1.6; margin: 2em; background-color: #f4f4f4; color: #333; }
+        .container { max-width: 800px; margin: auto; background: #fff; padding: 2em; border-radius: 8px; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        h1, h2 { color: #444; }
+        textarea { width: 100%; padding: 0.5em; border-radius: 4px; border: 1px solid #ddd; margin-bottom: 1em; }
+        .models-container { margin-bottom: 1em; }
+        .model-option { margin-right: 1em; }
+        button { background: #337ab7; color: #fff; padding: 0.7em 1.5em; border: none; border-radius: 4px; cursor: pointer; }
+        button:hover { background: #286090; }
+        #results { margin-top: 2em; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid #3498db; border-radius: 50%; width: 30px; height: 30px; animation: spin 2s linear infinite; display: none; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>MedDRA Code Assistant</h1>
+        <p>Enter a patient's medical narrative below to get MedDRA code suggestions from various AI models.</p>
+
+        <textarea id="narrative" rows="10" placeholder="e.g., After taking the medication, the patient developed a rash and a mild fever..."></textarea>
+
+        <h2>Select AI Models</h2>
+        <div id="models-container" class="models-container">
+            <!-- JS will populate this -->
+        </div>
+
+        <button id="submit-btn">Get Codes</button>
+        <div id="loader" class="loader"></div>
+
+        <div id="results"></div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const narrativeInput = document.getElementById('narrative');
+            const modelsContainer = document.getElementById('models-container');
+            const submitBtn = document.getElementById('submit-btn');
+            const loader = document.getElementById('loader');
+            const resultsDiv = document.getElementById('results');
+
+            const availableModels = [
+                "google/gemma-7b-it",
+                "mistralai/mistral-7b-instruct",
+                "meta-llama/llama-3-8b-instruct",
+                "anthropic/claude-3-haiku-20240307",
+                "openai/gpt-3.5-turbo"
+            ];
+
+            // Populate model options
+            availableModels.forEach(model => {
+                const label = document.createElement('label');
+                label.className = 'model-option';
+                const checkbox = document.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.value = model;
+                checkbox.checked = true; // Default to selected
+                label.appendChild(checkbox);
+                label.appendChild(document.createTextNode(` ${model}`));
+                modelsContainer.appendChild(label);
+            });
+
+            submitBtn.addEventListener('click', async () => {
+                const narrative = narrativeInput.value.trim();
+                const selectedModels = Array.from(modelsContainer.querySelectorAll('input:checked')).map(cb => cb.value);
+
+                if (!narrative) {
+                    alert('Please enter a patient narrative.');
+                    return;
+                }
+                if (selectedModels.length === 0) {
+                    alert('Please select at least one AI model.');
+                    return;
+                }
+
+                loader.style.display = 'block';
+                submitBtn.disabled = true;
+                resultsDiv.innerHTML = '';
+
+                try {
+                    const response = await fetch('/code', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({
+                            narrative: narrative,
+                            models: selectedModels,
+                        }),
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+
+                    const data = await response.json();
+                    renderResults(data, selectedModels.length);
+                } catch (error) {
+                    resultsDiv.innerHTML = `<p style="color: red;">An error occurred: ${error.message}</p>`;
+                    console.error('Error fetching codes:', error);
+                } finally {
+                    loader.style.display = 'none';
+                    submitBtn.disabled = false;
+                }
+            });
+
+            function renderResults(data, totalModels) {
+                resultsDiv.innerHTML = ''; // Clear previous results
+
+                // 1. Render Aggregated Results
+                const aggregatedResults = data.aggregated || [];
+                const aggregatedHtml = `
+                    <h2>Aggregated Results</h2>
+                    ${aggregatedResults.length > 0 ? `
+                        <ul>
+                            ${aggregatedResults.map(item => `
+                                <li>
+                                    <strong>${item.pt_name}</strong>
+                                    (Confidence: ${item.confidence} of ${totalModels} models)
+                                    <br>
+                                    <small>Reported as: ${item.llts.join(', ')}</small>
+                                </li>
+                            `).join('')}
+                        </ul>
+                    ` : '<p>No consensus reached among models.</p>'}
+                `;
+                resultsDiv.innerHTML += aggregatedHtml;
+
+                // 2. Render Individual Model Responses
+                const individualResults = data.individual || [];
+                const individualHtml = `
+                    <h2>Individual Model Responses</h2>
+                    <ul>
+                        ${individualResults.map(item => `
+                            <li>
+                                <strong>${item.model}:</strong>
+                                ${item.error ? `<span style="color: red;">Error: ${item.error}</span>` : ''}
+                                ${item.data ? `
+                                    <code>${typeof item.data === 'string' ? item.data : JSON.stringify(item.data)}</code>
+                                ` : ''}
+                            </li>
+                        `).join('')}
+                    </ul>
+                `;
+                resultsDiv.innerHTML += individualHtml;
+            }
+        });
+    </script>
+</body>
+</html>
